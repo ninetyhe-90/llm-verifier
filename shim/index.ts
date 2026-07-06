@@ -2,16 +2,19 @@
  * OpenClaw plugin entry point (constitution IV: Protocol Compliance).
  *
  * Uses definePluginEntry from openclaw/plugin-sdk/plugin-entry per the
- * building-plugins specification (https://docs.openclaw.ai/zh-CN/plugins/building-plugins).
- * Registers two tools: `score` (US1/US2) and `select` (US3).
+ * building-plugins specification. Registers two tools: `score` (US1/US2)
+ * and `select` (US3). Both return call-chain trace + record id so users
+ * can verify each model call's effect (spec FR-003/FR-004/FR-008).
  */
 import { Type, type Static } from "typebox";
 import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
 import {
   createGeminiClient,
   selectBest,
-  scoreAllTrials,
-  scorePairCriterion,
+  scoreAllTrialsTracked,
+  scorePairCriterionTracked,
+  setRecordsDir,
+  getRecordsDir,
   type Criterion,
   type Trial,
 } from "./verifier.js";
@@ -53,7 +56,7 @@ type SelectParams = Static<typeof SelectParams>;
 
 export default definePluginEntry({
   id: "openclaw-llm-verifier",
-  name: "LLM-as-a-Verifier",
+  name: "OpenClaw LLM Verifier",
   description:
     "Call-chain verification with logprob-based scoring, per-call " +
     "tracking, and cached re-scoring.",
@@ -73,7 +76,8 @@ export default definePluginEntry({
       label: "Score",
       description:
         "Score a trajectory pair on one criterion. Returns normalized " +
-        "scoreA, scoreB in [0,1] derived from Gemini logprobs.",
+        "scoreA, scoreB in [0,1] from Gemini logprobs, plus a 5-stage " +
+        "call-chain trace and a persisted record id for audit/replay.",
       parameters: ScoreParams,
       async execute(
         _toolCallId: string,
@@ -82,7 +86,7 @@ export default definePluginEntry({
         _onUpdate?: unknown
       ) {
         const c = getClient();
-        const [scoreA, scoreB] = await scorePairCriterion(
+        const { scoreA, scoreB, trace, record } = await scorePairCriterionTracked(
           c,
           params.problem,
           params.traceA,
@@ -94,10 +98,15 @@ export default definePluginEntry({
           content: [
             {
               type: "text" as const,
-              text: JSON.stringify({ scoreA, scoreB }),
+              text: JSON.stringify({
+                scoreA,
+                scoreB,
+                recordId: record.recordId,
+                trace: trace.stages,
+              }),
             },
           ],
-          details: { scoreA, scoreB },
+          details: { scoreA, scoreB, recordId: record.recordId, trace: trace.stages },
         };
       },
     });
@@ -107,8 +116,8 @@ export default definePluginEntry({
       label: "Select",
       description:
         "Select the best trial via round-robin tournament scoring. " +
-        "Batch-scores all pairs on all criteria, then picks the trial " +
-        "with the most wins.",
+        "Batch-scores all pairs on all criteria, returns winner, scores, " +
+        "per-pair traces, and a fresh/cache summary.",
       parameters: SelectParams,
       async execute(
         _toolCallId: string,
@@ -123,7 +132,7 @@ export default definePluginEntry({
         };
         const criteria = params.criteria as Criterion[];
 
-        const scores = await scoreAllTrials(
+        const { scores, traces, summary } = await scoreAllTrialsTracked(
           c,
           tasks,
           [params.taskName],
@@ -147,12 +156,17 @@ export default definePluginEntry({
               text: JSON.stringify({
                 bestTrial: sel[params.taskName].trial,
                 scores,
+                summary,
+                recordsPath: getRecordsDir(),
               }),
             },
           ],
           details: {
             bestTrial: sel[params.taskName].trial,
             scores,
+            traces,
+            summary,
+            recordsPath: getRecordsDir(),
           },
         };
       },

@@ -12,6 +12,9 @@
  * writing 0.5/0.5 on exception) are NOT carried over. Errors propagate.
  */
 import { GoogleGenAI } from "@google/genai";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, appendFileSync, readFileSync, existsSync } from "node:fs";
+import { join } from "node:path";
 
 // ---------------------------------------------------------------------------
 // g=20 scoring scale (mirrors source GRANULARITY + SCALE)
@@ -376,4 +379,368 @@ export function selectBest(
   }
 
   return selections;
+}
+
+// ---------------------------------------------------------------------------
+// Call-chain trace (5 stages, spec FR-008)
+// ---------------------------------------------------------------------------
+
+export type StageStatus = "pending" | "ran" | "failed";
+
+export const STAGE_NAMES = [
+  "prompt_construction",
+  "scoring_service_call",
+  "probability_extraction",
+  "expected_score_computation",
+  "reporting",
+] as const;
+
+export type StageName = (typeof STAGE_NAMES)[number];
+
+export interface CallChainTrace {
+  stages: Record<string, { status: StageStatus; detail: string }>;
+}
+
+export function createTrace(): CallChainTrace {
+  const stages: Record<string, { status: StageStatus; detail: string }> = {};
+  for (const s of STAGE_NAMES) {
+    stages[s] = { status: "pending", detail: "" };
+  }
+  return { stages };
+}
+
+export function markStage(
+  trace: CallChainTrace,
+  name: StageName,
+  status: StageStatus,
+  detail = ""
+): void {
+  trace.stages[name] = { status, detail };
+}
+
+// ---------------------------------------------------------------------------
+// Call record (spec FR-003/FR-004)
+// ---------------------------------------------------------------------------
+
+export interface CallRecord {
+  recordId: string;
+  prompt: string;
+  rawResponse: string;
+  extractedProbabilities: {
+    scoreA: Record<string, number>;
+    scoreB: Record<string, number>;
+  };
+  computedScoreA: number;
+  computedScoreB: number;
+  timestamp: string;
+  cacheStatus: "fresh-call" | "cache-hit";
+  callChainTrace: CallChainTrace;
+  truncated: boolean;
+}
+
+let recordsDir = "records";
+const recordsFile = "call_records.jsonl";
+
+export function setRecordsDir(dir: string): void {
+  recordsDir = dir;
+}
+
+export function getRecordsDir(): string {
+  return recordsDir;
+}
+
+function recordsPath(): string {
+  return join(recordsDir, recordsFile);
+}
+
+export function saveRecord(record: CallRecord): void {
+  mkdirSync(recordsDir, { recursive: true });
+  appendFileSync(recordsPath(), JSON.stringify(record) + "\n", "utf-8");
+}
+
+export function loadRecord(recordId: string): CallRecord {
+  if (!existsSync(recordsPath())) {
+    throw new Error(`record not found: ${recordId}`);
+  }
+  const lines = readFileSync(recordsPath(), "utf-8").split("\n");
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    const rec = JSON.parse(line) as CallRecord;
+    if (rec.recordId === recordId) return rec;
+  }
+  throw new Error(`record not found: ${recordId}`);
+}
+
+// ---------------------------------------------------------------------------
+// extractScoreWithProbs (returns score + probs for recording)
+// ---------------------------------------------------------------------------
+
+export function extractScoreWithProbs(
+  text: string,
+  tokens: string[] | null,
+  positionLogprobs: Array<Array<[string, number]>> | null,
+  tag: string
+): { score: number; probs: Record<string, number> } {
+  const validTokens = SCALE.validTokens;
+  const tagLp = findTagLogprobs(tokens, positionLogprobs, tag);
+  const probs: Record<number, number> = {};
+
+  if (tagLp) {
+    for (const [tokStr, logprob] of tagLp) {
+      const tok = tokStr.trim();
+      if (tok in validTokens) {
+        const val = validTokens[tok];
+        const p = Math.exp(logprob);
+        probs[val] = Math.max(probs[val] ?? 0, p);
+      }
+    }
+  }
+
+  const probEntries = Object.entries(probs);
+  if (probEntries.length > 0) {
+    const uniqueVals = [...new Set(Object.values(validTokens))].sort(
+      (a, b) => a - b
+    );
+    const minVal = uniqueVals[0];
+    const maxVal = uniqueVals[uniqueVals.length - 1];
+    const totalP = Object.values(probs).reduce((s, p) => s + p, 0);
+    const expected =
+      probEntries.reduce((s, [v, p]) => s + Number(v) * p, 0) / totalP;
+    const score =
+      maxVal > minVal ? (expected - minVal) / (maxVal - minVal) : 0.5;
+    const probsStr: Record<string, number> = {};
+    for (const [k, v] of probEntries) {
+      probsStr[k] = v;
+    }
+    return { score, probs: probsStr };
+  }
+
+  throw new ScoreExtractionError(
+    `no valid score tokens at tag ${tag} (logprob path empty)`
+  );
+}
+
+// ---------------------------------------------------------------------------
+// scorePairCriterionTracked (5-stage trace + record persistence)
+// ---------------------------------------------------------------------------
+
+export interface TrackedScoreResult {
+  scoreA: number;
+  scoreB: number;
+  trace: CallChainTrace;
+  record: CallRecord;
+}
+
+export async function scorePairCriterionTracked(
+  client: GoogleGenAI,
+  problem: string,
+  traceA: string,
+  traceB: string,
+  criterion: Criterion,
+  groundTruthNote: string,
+  options?: {
+    maxPromptChars?: number;
+    callGeminiFn?: typeof callGemini;
+  }
+): Promise<TrackedScoreResult> {
+  const trace = createTrace();
+  const maxChars = options?.maxPromptChars;
+  const geminiCall = options?.callGeminiFn ?? callGemini;
+  let truncated = false;
+
+  let p = problem,
+    ta = traceA,
+    tb = traceB;
+  const notes: string[] = [];
+  if (maxChars !== undefined) {
+    if (p.length > maxChars) {
+      p = p.slice(0, maxChars);
+      notes.push("problem truncated");
+      truncated = true;
+    }
+    if (ta.length > maxChars) {
+      ta = ta.slice(0, maxChars);
+      notes.push("traceA truncated");
+      truncated = true;
+    }
+    if (tb.length > maxChars) {
+      tb = tb.slice(0, maxChars);
+      notes.push("traceB truncated");
+      truncated = true;
+    }
+  }
+  let prompt: string;
+  try {
+    prompt = createPromptForCriterion(p, ta, tb, criterion, groundTruthNote);
+    markStage(trace, "prompt_construction", "ran", notes.join("; "));
+  } catch (e) {
+    markStage(trace, "prompt_construction", "failed", String(e));
+    throw e;
+  }
+
+  let text: string,
+    tokens: string[] | null,
+    positionLogprobs: Array<Array<[string, number]>> | null;
+  try {
+    const resp = await geminiCall(client, prompt);
+    text = resp.text;
+    tokens = resp.tokens;
+    positionLogprobs = resp.positionLogprobs;
+    markStage(trace, "scoring_service_call", "ran");
+  } catch (e) {
+    markStage(trace, "scoring_service_call", "failed", String(e));
+    throw e;
+  }
+
+  let scoreA: number,
+    probsA: Record<string, number>,
+    scoreB: number,
+    probsB: Record<string, number>;
+  try {
+    markStage(trace, "probability_extraction", "ran");
+    const ra = extractScoreWithProbs(text, tokens, positionLogprobs, "<score_A>");
+    const rb = extractScoreWithProbs(text, tokens, positionLogprobs, "<score_B>");
+    scoreA = ra.score;
+    probsA = ra.probs;
+    scoreB = rb.score;
+    probsB = rb.probs;
+    markStage(trace, "expected_score_computation", "ran");
+  } catch (e) {
+    markStage(trace, "probability_extraction", "failed", String(e));
+    throw e;
+  }
+
+  const record: CallRecord = {
+    recordId: randomUUID(),
+    prompt,
+    rawResponse: text,
+    extractedProbabilities: { scoreA: probsA, scoreB: probsB },
+    computedScoreA: scoreA,
+    computedScoreB: scoreB,
+    timestamp: new Date().toISOString(),
+    cacheStatus: "fresh-call",
+    callChainTrace: trace,
+    truncated,
+  };
+  saveRecord(record);
+  markStage(trace, "reporting", "ran");
+
+  return { scoreA, scoreB, trace, record };
+}
+
+// ---------------------------------------------------------------------------
+// scoreAllTrialsTracked (batch + cache-hit/fresh marking)
+// ---------------------------------------------------------------------------
+
+export interface TrackedBatchResult {
+  scores: Record<string, { scoreI: number; scoreJ: number }>;
+  traces: Array<{
+    key: string;
+    cacheStatus: string;
+    recordId: string;
+    trace?: CallChainTrace;
+  }>;
+  summary: { freshCalls: number; cacheHits: number; errors: number };
+}
+
+export async function scoreAllTrialsTracked(
+  client: GoogleGenAI,
+  tasks: Record<string, Trial[]>,
+  swingTasks: string[],
+  criteria: Criterion[],
+  groundTruthNote: string,
+  nReps: number,
+  cache: Record<string, { scoreI: number; scoreJ: number }> = {},
+  options?: { callGeminiFn?: typeof callGemini }
+): Promise<TrackedBatchResult> {
+  const cached = { ...cache };
+  const traces: TrackedBatchResult["traces"] = [];
+  let freshCalls = 0;
+  let cacheHits = 0;
+
+  const allKeys: Array<{
+    key: string;
+    trialI: Trial;
+    trialJ: Trial;
+    crit: Criterion;
+  }> = [];
+  for (const taskName of swingTasks) {
+    const trials = tasks[taskName];
+    const n = trials.length;
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        for (const crit of criteria) {
+          for (let rep = 0; rep < nReps; rep++) {
+            const key = `${crit.id}|${taskName}|${i},${j}|${rep}`;
+            allKeys.push({ key, trialI: trials[i], trialJ: trials[j], crit });
+          }
+        }
+      }
+    }
+  }
+
+  const freshJobs: typeof allKeys = [];
+  for (const item of allKeys) {
+    if (item.key in cached) {
+      cacheHits++;
+      const record: CallRecord = {
+        recordId: randomUUID(),
+        prompt: "(served from cache)",
+        rawResponse: "(served from cache)",
+        extractedProbabilities: { scoreA: {}, scoreB: {} },
+        computedScoreA: cached[item.key].scoreI,
+        computedScoreB: cached[item.key].scoreJ,
+        timestamp: new Date().toISOString(),
+        cacheStatus: "cache-hit",
+        callChainTrace: createTrace(),
+        truncated: false,
+      };
+      saveRecord(record);
+      traces.push({
+        key: item.key,
+        cacheStatus: "cache-hit",
+        recordId: record.recordId,
+      });
+    } else {
+      freshJobs.push(item);
+    }
+  }
+
+  const results = await Promise.all(
+    freshJobs.map(async (job) => {
+      const { scoreA, scoreB, trace, record } = await scorePairCriterionTracked(
+        client,
+        job.trialI.problem,
+        job.trialI.trace,
+        job.trialJ.trace,
+        job.crit,
+        groundTruthNote,
+        options
+      );
+      return {
+        key: job.key,
+        scoreI: scoreA,
+        scoreJ: scoreB,
+        trace,
+        recordId: record.recordId,
+      };
+    })
+  );
+
+  for (const r of results) {
+    cached[r.key] = { scoreI: r.scoreI, scoreJ: r.scoreJ };
+    freshCalls++;
+    traces.push({
+      key: r.key,
+      cacheStatus: "fresh-call",
+      recordId: r.recordId,
+      trace: r.trace,
+    });
+  }
+
+  return {
+    scores: cached,
+    traces,
+    summary: { freshCalls, cacheHits, errors: 0 },
+  };
 }
