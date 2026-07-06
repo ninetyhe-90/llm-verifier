@@ -1,0 +1,31 @@
+{
+  "id": "openclaw-llm-verifier",
+  "name": "LLM-as-a-Verifier",
+  "description": "Call-chain verification with logprob-based scoring, per-call tracking, and cached re-scoring. Scores trajectory pairs on criteria via Gemini 2.5 Flash logprobs, runs round-robin tournament selection.",
+  "contracts": {
+    "tools": ["score", "select"]
+  },
+  "activation": {
+    "onStartup": false
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "geminiApiKey": {
+        "type": "string",
+        "description": "Gemini API key (or set GEMINI_API_KEY / VERTEX_API_KEY env var)"
+      },
+      "granularity": {
+        "type": "number",
+        "default": 20,
+        "description": "Scoring granularity (g=20: A-T tokens)"
+      },
+      "nReps": {
+        "type": "number",
+        "default": 4,
+        "description": "Number of repeated verifications per pair"
+      }
+    }
+  }
+}

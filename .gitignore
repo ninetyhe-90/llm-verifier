@@ -1,0 +1,27 @@
+# Node.js / TypeScript
+node_modules/
+dist/
+*.js
+*.js.map
+*.d.ts
+!vitest.config.ts
+!*.test.ts
+
+# OpenClaw plugin artifacts
+*.tgz
+
+# Environment
+.env
+.env.*
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.tmp
+
+# Spec-kit / CodeBuddy internal
+.codebuddy/
+.specify/memory/
+data/
