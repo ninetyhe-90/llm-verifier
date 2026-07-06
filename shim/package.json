@@ -4,6 +4,20 @@
   "type": "module",
   "description": "OpenClaw plugin: call-chain verification with logprob-based scoring, per-call tracking, and cached re-scoring.",
   "license": "MIT",
+  "author": "ninetyhe",
+  "keywords": ["openclaw", "plugin", "verifier", "llm", "gemini", "logprobs", "scoring"],
+  "files": [
+    "dist",
+    "openclaw.plugin.json"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ninetyhe-90/openclaw-llm-verifier"
+  },
+  "homepage": "https://github.com/ninetyhe-90/openclaw-llm-verifier",
+  "bugs": {
+    "url": "https://github.com/ninetyhe-90/openclaw-llm-verifier/issues"
+  },
   "dependencies": {
     "@google/genai": "^1.0.0",
     "typebox": "^1.1.39"
