@@ -10,6 +10,9 @@
  * DEVIATION (constitution VI scope note): the Python source's fallback
  * patterns (extract_score returning 0.5 on parse failure, score_all_trials
  * writing 0.5/0.5 on exception) are NOT carried over. Errors propagate.
+ *
+ * Each scoring call logs its 5-stage progress to console so users can
+ * see the call-chain executing in real time (spec FR-008 visibility).
  */
 import { GoogleGenAI } from "@google/genai";
 import { randomUUID } from "node:crypto";
@@ -573,8 +576,10 @@ export async function scorePairCriterionTracked(
   try {
     prompt = createPromptForCriterion(p, ta, tb, criterion, groundTruthNote);
     markStage(trace, "prompt_construction", "ran", notes.join("; "));
+    console.log(`[verifier] stage 1/5 prompt_construction: ran (${prompt.length} chars)${truncated ? " [truncated]" : ""}`);
   } catch (e) {
     markStage(trace, "prompt_construction", "failed", String(e));
+    console.error(`[verifier] stage 1/5 prompt_construction: FAILED - ${e}`);
     throw e;
   }
 
@@ -587,8 +592,10 @@ export async function scorePairCriterionTracked(
     tokens = resp.tokens;
     positionLogprobs = resp.positionLogprobs;
     markStage(trace, "scoring_service_call", "ran");
+    console.log(`[verifier] stage 2/5 scoring_service_call: ran (response ${text.length} chars, ${tokens?.length ?? 0} tokens)`);
   } catch (e) {
     markStage(trace, "scoring_service_call", "failed", String(e));
+    console.error(`[verifier] stage 2/5 scoring_service_call: FAILED - ${e}`);
     throw e;
   }
 
@@ -605,8 +612,11 @@ export async function scorePairCriterionTracked(
     scoreB = rb.score;
     probsB = rb.probs;
     markStage(trace, "expected_score_computation", "ran");
+    console.log(`[verifier] stage 3/5 probability_extraction: ran (A: ${Object.keys(probsA).length} tokens, B: ${Object.keys(probsB).length} tokens)`);
+    console.log(`[verifier] stage 4/5 expected_score_computation: ran (scoreA=${scoreA.toFixed(4)}, scoreB=${scoreB.toFixed(4)})`);
   } catch (e) {
     markStage(trace, "probability_extraction", "failed", String(e));
+    console.error(`[verifier] stage 3/5 probability_extraction: FAILED - ${e}`);
     throw e;
   }
 
@@ -624,6 +634,7 @@ export async function scorePairCriterionTracked(
   };
   saveRecord(record);
   markStage(trace, "reporting", "ran");
+  console.log(`[verifier] stage 5/5 reporting: ran (recordId=${record.recordId}, persisted to ${recordsPath()})`);
 
   return { scoreA, scoreB, trace, record };
 }
@@ -706,6 +717,10 @@ export async function scoreAllTrialsTracked(
     }
   }
 
+  if (cacheHits > 0) {
+    console.log(`[verifier] batch: ${cacheHits} cache-hits, ${freshJobs.length} fresh calls to make`);
+  }
+
   const results = await Promise.all(
     freshJobs.map(async (job) => {
       const { scoreA, scoreB, trace, record } = await scorePairCriterionTracked(
@@ -737,6 +752,8 @@ export async function scoreAllTrialsTracked(
       trace: r.trace,
     });
   }
+
+  console.log(`[verifier] batch done: ${freshCalls} fresh, ${cacheHits} cache-hit, records at ${recordsPath()}`);
 
   return {
     scores: cached,
