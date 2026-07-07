@@ -1,76 +1,174 @@
 # OpenClaw LLM Verifier
 
-An OpenClaw plugin that provides call-chain verification with logprob-based scoring, per-call tracking, and cached re-scoring. Scores trajectory pairs on criteria via Gemini 2.5 Flash logprobs, runs round-robin tournament selection.
+An OpenClaw plugin that provides call-chain verification with logprob-based scoring, per-call tracking, and cached re-scoring. Supports Gemini / DeepSeek / OpenAI (any provider with logprobs support).
 
 Originally a Python research framework achieving state-of-the-art on Terminal-Bench 2 (86.4%) and SWE-Bench Verified (77.8%), now ported to TypeScript as a native OpenClaw plugin.
+
+## How It Works
+
+```
+                         OpenClaw Agent
+                              |
+                              | calls tool
+                              v
+                  +-----------------------+
+                  |   Plugin (index.ts)   |
+                  |   definePluginEntry   |
+                  |   api.registerTool    |
+                  +-----------------------+
+                    |                  |
+              score tool          select tool
+                    |                  |
+                    v                  v
+          +------------------+  +------------------+
+          | scorePairCriterion|  | scoreAllTrials  |
+          |    Tracked()      |  |   Tracked()     |
+          +------------------+  +------------------+
+                    |
+          5-stage call chain (traced + recorded):
+                    |
+  1. prompt_construction
+     |  Build pairwise prompt: task + traceA + traceB + criterion
+     |  (optional truncation if exceeds max_prompt_chars)
+     v
+  2. scoring_service_call
+     |  Send prompt to LLM provider (Gemini / DeepSeek / OpenAI)
+     |  Returns: text + tokens + position_logprobs
+     v
+  3. probability_extraction
+     |  Find <score_A> / <score_B> anchor positions
+     |  Extract top-k logprobs at each anchor
+     |  Map tokens to values: A=20, B=19, ..., T=1
+     v
+  4. expected_score_computation
+     |  score = (expected_value - min) / (max - min)
+     |  Normalized to [0, 1]
+     v
+  5. reporting
+     |  Persist CallRecord to records/call_records.jsonl
+     |  (prompt, response, probs, score, timestamp, cacheStatus)
+     |  Return: scoreA, scoreB, recordId, trace
+     v
+          +------------------+
+          |  CallRecord      |
+          |  (JSONL on disk) |
+          +------------------+
+              |          |
+          audit       replay
+```
+
+### score tool: one pair, one criterion
+
+```
+User input:                    Output:
+  problem  = "fix bug #42"       scoreA   = 0.95
+  traceA   = "agent A's work"    scoreB   = 0.30
+  traceB   = "agent B's work"    recordId = "uuid-xxx"
+  criterion = "correctness"      trace    = { 5 stages all "ran" }
+  groundTruthNote = "expected: patch applies"
+```
+
+### select tool: tournament over N trials
+
+```
+User input:                    Output:
+  taskName  = "task-1"           bestTrial  = "agent-A"
+  trials    = [A, B, C]          scores     = { "c1|task-1|0,1|0": {scoreI, scoreJ}, ... }
+  criteria  = [c1, c2]           summary    = { freshCalls: 12, cacheHits: 0 }
+  nReps     = 4                  recordsPath = "records/"
+
+  Internally: C(3,2)=3 pairs x 2 criteria x 4 reps = 24 scoring calls
+  Each pair scored on each criterion, winner gets +1 win
+  Trial with most wins across all pairs = best
+```
+
+### Cache reuse (second run = zero cost)
+
+```
+First run:   24 fresh calls -> scores cached to cache/cache_task-1.json
+Second run:  24 cache-hits  -> 0 fresh calls, same scores returned
+             summary: { freshCalls: 0, cacheHits: 24 }
+```
+
+## Multi-Provider Support
+
+The plugin supports any LLM provider that returns top-k logprobs:
+
+| Provider | Config `provider` value | Default model | Notes |
+|---|---|---|---|
+| Google Gemini | `gemini` | `gemini-2.5-flash` | Native SDK, `responseLogprobs` + `logprobs=20` |
+| DeepSeek | `openai-compatible` | `deepseek-chat` | OpenAI-compatible API, `logprobs` + `top_logprobs` |
+| OpenAI | `openai-compatible` | `gpt-4o` | `baseUrl: https://api.openai.com` |
+| Any OpenAI-compatible | `openai-compatible` | varies | Set `baseUrl` + `model` |
+
+### Configure in openclaw.json
+
+```json
+{
+  "plugins": {
+    "openclaw-llm-verifier": {
+      "provider": "openai-compatible",
+      "apiKey": "sk-deepseek-...",
+      "model": "deepseek-chat",
+      "baseUrl": "https://api.deepseek.com"
+    }
+  }
+}
+```
+
+Or use environment variables (no plugin config needed):
+```bash
+# Gemini (default)
+export GEMINI_API_KEY=your_key
+# or
+export VERTEX_API_KEY=your_vertex_key
+
+# DeepSeek / OpenAI-compatible
+export LLM_API_KEY=sk-deepseek-...
+```
 
 ## Prerequisites
 
 - Node.js 22.19+ / Node 23.11+ / Node 24+
-- pnpm
-- A Gemini or Vertex AI API key (for logprob extraction)
+- pnpm (for development)
+- An LLM API key (Gemini / DeepSeek / OpenAI) with logprobs support
 
-## Quick Start
+## Install
+
+```bash
+# Install from npm (latest)
+openclaw plugins install openclaw-llm-verifier
+
+# Or specific version
+openclaw plugins install openclaw-llm-verifier@0.3.0
+
+# Verify
+openclaw plugins inspect openclaw-llm-verifier --runtime --json
+```
+
+## Development
 
 ```bash
 cd shim
 pnpm install
 pnpm run build        # tsc -> dist/
-pnpm test             # vitest (14 tests, no live Gemini)
-```
-
-Set your API key:
-
-```bash
-export GEMINI_API_KEY=your_key_here
-# or
-export VERTEX_API_KEY=your_key_here
-```
-
-## Plugin Tools
-
-| Tool | Description |
-|---|---|
-| `score` | Score one trajectory pair on one criterion; returns normalized scores in [0,1] from Gemini logprobs. |
-| `select` | Run a round-robin tournament over N trials; returns the winner with the most wins. |
-
-Completed scoring calls are cached by `(criterion, task, pair, rep)`; re-runs serve from cache with zero fresh calls.
-
-## Install in OpenClaw
-
-```bash
-# Build and pack
-cd shim
-pnpm run build
-npm pack --pack-destination /tmp
-
-# Install locally for testing
-openclaw plugins install npm-pack:/tmp/openclaw-llm-verifier-0.1.0.tgz --force
-
-# Inspect runtime
-openclaw plugins inspect openclaw-llm-verifier --runtime --json
-
-# Publish to ClawHub
-clawhub package publish ninetyhe-90/openclaw-llm-verifier --dry-run
-clawhub package publish ninetyhe-90/openclaw-llm-verifier
+pnpm test             # vitest (20 tests, no live LLM calls)
 ```
 
 ## Project Structure
 
 ```
 shim/                           # OpenClaw TypeScript plugin
-  package.json                  # type:module, peerDependencies.openclaw, openclaw.extensions/compat/build
-  openclaw.plugin.json          # manifest: id/contracts.tools[score,select]/activation/configSchema
-  index.ts                      # definePluginEntry + api.registerTool(score, select)
-  verifier.ts                   # TS port of verifier_core.py (Gemini + logprob + scoring + tournament)
-  *.test.ts                     # vitest test suite (14 tests)
+  package.json                  # npm package metadata + openclaw plugin fields
+  openclaw.plugin.json          # manifest: id, contracts.tools, configSchema
+  index.ts                      # plugin entry: definePluginEntry + registerTool(score, select)
+  verifier.ts                   # core logic: LLM client + scoring + tracking + tournament
+  *.test.ts                     # vitest test suite (20 tests)
   tsconfig.json                 # ESM compilation config
   vitest.config.ts              # test runner config
-data/                           # Benchmark trajectory data (Terminal-Bench + SWE-bench)
-specs/                          # Feature specification documents
 ```
 
-## How it works
+## The Math
 
 Rather than reducing each distribution into a single discrete score (as in LLM-as-a-Judge), **LLM-as-a-Verifier** approximates the reward of a trajectory $\tau$ on task $t$ as:
 
@@ -86,10 +184,30 @@ $$
 - $K$ = number of repeated verifications
 - $G$ = number of score tokens (granularity level, g=20: A-T)
 - $p_{\theta}(v_g \mid t, c, \tau)$ = probability assigned by model $\theta$ to score token $v_g$
-- $\phi(v_g)$ = maps each scoring token to a scalar value
+- $\phi(v_g)$ = maps each scoring token to a scalar value (A=20, B=19, ..., T=1)
 
 To pick the best trajectory among $N$ candidates, a round-robin tournament is run. For every pair $(i, j)$ the verifier produces $R(t, \tau_i)$ and $R(t, \tau_j)$. The trajectory with the higher reward receives a win; the trajectory with the most wins across all $\binom{N}{2}$ pairs is selected.
 
-## Constitution
+## Call Record Format
 
-This plugin follows constitution v3.0.0 (TypeScript Native + OpenClaw Plugin SDK). See `.specify/memory/constitution.md` for the full governance document.
+Every scoring call is persisted to `records/call_records.jsonl`:
+
+```json
+{
+  "recordId": "a3b1c2d4-...",
+  "prompt": "You are an expert evaluator...",
+  "rawResponse": "<score_A>A</score_A><score_B>B</score_B>",
+  "extractedProbabilities": {
+    "scoreA": { "20": 0.9, "19": 0.1 },
+    "scoreB": { "19": 0.8, "18": 0.2 }
+  },
+  "computedScoreA": 0.9947,
+  "computedScoreB": 0.3000,
+  "timestamp": "2026-07-07T10:20:00.000Z",
+  "cacheStatus": "fresh-call",
+  "callChainTrace": { "stages": { ... 5 stages ... } },
+  "truncated": false
+}
+```
+
+Records can be loaded by `recordId` for audit or replay verification.
