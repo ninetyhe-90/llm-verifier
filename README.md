@@ -102,8 +102,7 @@ The plugin supports any LLM provider that returns top-k logprobs:
 | DeepSeek | `openai-compatible` | `deepseek-chat` | `https://api.deepseek.com` | 支持 |
 | GLM (智谱) | `openai-compatible` | `glm-4` | `https://open.bigmodel.cn/api/paas/v4` | 支持 |
 | Qwen (千问) | `openai-compatible` | `qwen-plus` | `https://dashscope.aliyuncs.com/compatible-mode` | 支持 |
-| 豆包 (火山引擎) | `openai-compatible` | `doubao-pro-32k` | `https://ark.cn-beijing.volces.com/api/v3` | 待实测 |
-| Kimi (Moonshot) | `openai-compatible` | `moonshot-v1-8k` | `https://api.moonshot.cn` | 待实测 |
+| Kimi (Moonshot) | `openai-compatible` | `moonshot-v1-8k` | `https://api.moonshot.cn` | 支持 |
 | 其他 OpenAI 兼容 | `openai-compatible` | 自定义 | 自定义 | 需实测 |
 
 ### Configure in openclaw.json
