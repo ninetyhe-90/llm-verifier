@@ -94,12 +94,17 @@ Second run:  24 cache-hits  -> 0 fresh calls, same scores returned
 
 The plugin supports any LLM provider that returns top-k logprobs:
 
-| Provider | Config `provider` value | Default model | Notes |
-|---|---|---|---|
-| Google Gemini | `gemini` | `gemini-2.5-flash` | Native SDK, `responseLogprobs` + `logprobs=20` |
-| DeepSeek | `openai-compatible` | `deepseek-chat` | OpenAI-compatible API, `logprobs` + `top_logprobs` |
-| OpenAI | `openai-compatible` | `gpt-4o` | `baseUrl: https://api.openai.com` |
-| Any OpenAI-compatible | `openai-compatible` | varies | Set `baseUrl` + `model` |
+| Provider | `provider` value | `model` | `baseUrl` | logprobs |
+|---|---|---|---|---|
+| Google Gemini | `gemini` | `gemini-2.5-flash` | - (native SDK) | 支持 |
+| OpenAI GPT-5 | `openai-compatible` | `gpt-5` | `https://api.openai.com` | 支持 |
+| OpenAI GPT-4o | `openai-compatible` | `gpt-4o` | `https://api.openai.com` | 支持 |
+| DeepSeek | `openai-compatible` | `deepseek-chat` | `https://api.deepseek.com` | 支持 |
+| GLM (智谱) | `openai-compatible` | `glm-4` | `https://open.bigmodel.cn/api/paas/v4` | 支持 |
+| Qwen (千问) | `openai-compatible` | `qwen-plus` | `https://dashscope.aliyuncs.com/compatible-mode` | 支持 |
+| 豆包 (火山引擎) | `openai-compatible` | `doubao-pro-32k` | `https://ark.cn-beijing.volces.com/api/v3` | 待实测 |
+| Kimi (Moonshot) | `openai-compatible` | `moonshot-v1-8k` | `https://api.moonshot.cn` | 待实测 |
+| 其他 OpenAI 兼容 | `openai-compatible` | 自定义 | 自定义 | 需实测 |
 
 ### Configure in openclaw.json
 
