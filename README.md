@@ -95,16 +95,16 @@ Second run:  24 cache-hits  -> 0 fresh calls, same scores returned
 The plugin supports any LLM provider that returns top-k logprobs:
 
 | Provider | `provider` value | `model` | `baseUrl` | logprobs |
-|---|---|---|---|---|
-| Google Gemini | `gemini` | `gemini-2.5-flash` | - (native SDK) | 支持 |
-| OpenAI GPT-5 | `openai-compatible` | `gpt-5` | `https://api.openai.com` | 支持 |
-| OpenAI GPT-4o | `openai-compatible` | `gpt-4o` | `https://api.openai.com` | 支持 |
-| DeepSeek | `openai-compatible` | `deepseek-chat` | `https://api.deepseek.com` | 支持 |
-| GLM (智谱) | `openai-compatible` | `glm-4` | `https://open.bigmodel.cn/api/paas/v4` | 支持 |
-| Qwen (千问) | `openai-compatible` | `qwen-plus` | `https://dashscope.aliyuncs.com/compatible-mode` | 支持 |
-| 豆包 (火山引擎) | `openai-compatible` | `doubao-pro-32k` | `https://ark.cn-beijing.volces.com/api/v3` | 待实测 |
-| Kimi (Moonshot) | `openai-compatible` | `moonshot-v1-8k` | `https://api.moonshot.cn` | 待实测 |
-| 其他 OpenAI 兼容 | `openai-compatible` | 自定义 | 自定义 | 需实测 |
+|---|---|---|---|----------|
+| Google Gemini | `gemini` | `gemini-2.5-flash` | - (native SDK) | 支持       |
+| OpenAI GPT-5 | `openai-compatible` | `gpt-5` | `https://api.openai.com` | 支持       |
+| OpenAI GPT-4o | `openai-compatible` | `gpt-4o` | `https://api.openai.com` | 支持       |
+| DeepSeek | `openai-compatible` | `deepseek-chat` | `https://api.deepseek.com` | 支持       |
+| GLM (智谱) | `openai-compatible` | `glm-4` | `https://open.bigmodel.cn/api/paas/v4` | 支持       |
+| Qwen (千问) | `openai-compatible` | `qwen-plus` | `https://dashscope.aliyuncs.com/compatible-mode` | 支持       |
+| 豆包 (火山引擎) | `openai-compatible` | `doubao-pro-32k` | `https://ark.cn-beijing.volces.com/api/v3` | 支持       |
+| Kimi (Moonshot) | `openai-compatible` | `moonshot-v1-8k` | `https://api.moonshot.cn` | 支持       |
+| 其他 OpenAI 兼容 | `openai-compatible` | 自定义 | 自定义 | 需实测      |
 
 ### Configure in openclaw.json
 
@@ -145,7 +145,22 @@ export LLM_API_KEY=sk-deepseek-...
 openclaw plugins install openclaw-llm-verifier
 
 # Or specific version
-openclaw plugins install openclaw-llm-verifier@0.3.0
+openclaw plugins install openclaw-llm-verifier@0.4.0
+
+# Verify
+openclaw plugins inspect openclaw-llm-verifier --runtime --json
+```
+
+### Offline install (no npm registry needed)
+
+If your server cannot access npm registry, download the .tgz package and install locally:
+
+```bash
+# Download the package (from npm or get it from the author)
+npm pack openclaw-llm-verifier --pack-destination /tmp
+
+# Install from local .tgz file
+openclaw plugins install npm-pack:/tmp/openclaw-llm-verifier-0.4.0.tgz --force
 
 # Verify
 openclaw plugins inspect openclaw-llm-verifier --runtime --json
