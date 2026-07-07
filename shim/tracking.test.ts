@@ -116,14 +116,16 @@ describe("scorePairCriterionTracked", () => {
   it("returns scores + 5-stage trace all ran + persisted record", async () => {
     const resp = fakeResponse();
     const criterion = { id: "c1", name: "C1", description: "desc" };
+    const mockClient: import("./verifier.js").LLMClient = {
+      callModel: async () => resp,
+    };
     const result = await scorePairCriterionTracked(
-      {} as never,
+      mockClient,
       "problem",
       "traceA",
       "traceB",
       criterion,
-      "note",
-      { callGeminiFn: async () => resp }
+      "note"
     );
 
     expect(result.scoreA).toBeGreaterThanOrEqual(0);

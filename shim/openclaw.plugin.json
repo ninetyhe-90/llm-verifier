@@ -12,9 +12,25 @@
     "type": "object",
     "additionalProperties": false,
     "properties": {
-      "geminiApiKey": {
+      "provider": {
         "type": "string",
-        "description": "Gemini API key (or set GEMINI_API_KEY / VERTEX_API_KEY env var)"
+        "enum": ["gemini", "openai-compatible"],
+        "default": "gemini",
+        "description": "LLM provider: 'gemini' for Google Gemini/Vertex, 'openai-compatible' for DeepSeek/OpenAI/etc"
+      },
+      "apiKey": {
+        "type": "string",
+        "description": "API key for the provider (or set GEMINI_API_KEY / VERTEX_API_KEY / LLM_API_KEY env var)"
+      },
+      "model": {
+        "type": "string",
+        "default": "gemini-2.5-flash",
+        "description": "Model name (e.g. gemini-2.5-flash, deepseek-chat)"
+      },
+      "baseUrl": {
+        "type": "string",
+        "default": "https://api.deepseek.com",
+        "description": "Base URL for openai-compatible provider (e.g. https://api.deepseek.com)"
       },
       "granularity": {
         "type": "number",

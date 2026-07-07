@@ -9,13 +9,15 @@
 import { Type, type Static } from "typebox";
 import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
 import {
-  createGeminiClient,
+  createProvider,
   selectBest,
   scoreAllTrialsTracked,
   scorePairCriterionTracked,
   setRecordsDir,
   getRecordsDir,
   type Criterion,
+  type LLMClient,
+  type ProviderConfig,
   type Trial,
 } from "./verifier.js";
 
@@ -62,11 +64,15 @@ export default definePluginEntry({
     "tracking, and cached re-scoring.",
 
   register(api) {
-    let client: ReturnType<typeof createGeminiClient> | null = null;
+    let client: LLMClient | null = null;
 
-    function getClient() {
+    function getClient(): LLMClient {
       if (!client) {
-        client = createGeminiClient();
+        // Read provider config from plugin configSchema, fall back to
+        // environment variables (GEMINI_API_KEY / LLM_API_KEY).
+        const cfg = ((api as Record<string, unknown>).config ?? {}) as ProviderConfig;
+        const provider = cfg.provider ?? "gemini";
+        client = createProvider({ ...cfg, provider });
       }
       return client;
     }

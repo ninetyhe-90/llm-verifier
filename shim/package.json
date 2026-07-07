@@ -1,6 +1,6 @@
 {
   "name": "openclaw-llm-verifier",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "description": "OpenClaw plugin: call-chain verification with logprob-based scoring, per-call tracking, and cached re-scoring.",
   "license": "MIT",

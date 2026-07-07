@@ -138,6 +138,110 @@ export async function callGemini(
 }
 
 // ---------------------------------------------------------------------------
+// LLM provider abstraction (Gemini + OpenAI-compatible like DeepSeek)
+// ---------------------------------------------------------------------------
+
+export interface LLMClient {
+  callModel(prompt: string, topLogprobs?: number): Promise<GeminiResponse>;
+}
+
+export class GeminiClient implements LLMClient {
+  constructor(private client: GoogleGenAI) {}
+  async callModel(prompt: string, topLogprobs = 20): Promise<GeminiResponse> {
+    return callGemini(this.client, prompt, topLogprobs);
+  }
+}
+
+export interface ProviderConfig {
+  provider: "gemini" | "openai-compatible";
+  apiKey?: string;
+  model?: string;
+  baseUrl?: string;
+}
+
+export function createProvider(config: ProviderConfig): LLMClient {
+  if (config.provider === "gemini") {
+    const vertexKey = config.apiKey ?? process.env.VERTEX_API_KEY;
+    if (vertexKey) {
+      return new GeminiClient(
+        new GoogleGenAI({ vertexai: true, apiKey: vertexKey })
+      );
+    }
+    const apiKey = config.apiKey ?? process.env.GEMINI_API_KEY;
+    if (apiKey) {
+      return new GeminiClient(new GoogleGenAI({ apiKey }));
+    }
+    throw new Error(
+      "set apiKey in plugin config or GEMINI_API_KEY/VERTEX_API_KEY in env"
+    );
+  }
+  if (config.provider === "openai-compatible") {
+    const apiKey = config.apiKey ?? process.env.LLM_API_KEY;
+    if (!apiKey) {
+      throw new Error("set apiKey in plugin config or LLM_API_KEY in env");
+    }
+    const model = config.model ?? "deepseek-chat";
+    const baseUrl = config.baseUrl ?? "https://api.deepseek.com";
+    return new OpenAICompatibleClient(apiKey, model, baseUrl);
+  }
+  throw new Error(`unknown provider: ${config.provider}`);
+}
+
+export class OpenAICompatibleClient implements LLMClient {
+  constructor(
+    private apiKey: string,
+    private model: string,
+    private baseUrl: string
+  ) {}
+
+  async callModel(
+    prompt: string,
+    topLogprobs = 20
+  ): Promise<GeminiResponse> {
+    const response = await fetch(`${this.baseUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${this.apiKey}`,
+      },
+      body: JSON.stringify({
+        model: this.model,
+        messages: [{ role: "user", content: prompt }],
+        max_tokens: 4096,
+        temperature: 1.0,
+        logprobs: true,
+        top_logprobs: topLogprobs,
+      }),
+    });
+    if (!response.ok) {
+      throw new Error(`API error ${response.status}: ${await response.text()}`);
+    }
+    const data = (await response.json()) as {
+      choices: Array<{
+        message: { content: string };
+        logprobs?: {
+          content?: Array<{
+            token: string;
+            top_logprobs?: Array<{ token: string; logprob: number }>;
+          }>;
+        };
+      }>;
+    };
+    const choice = data.choices[0];
+    const text = choice.message.content ?? "";
+    const lpContent = choice.logprobs?.content ?? [];
+    const tokens: string[] = lpContent.map((item) => item.token ?? "");
+    const positionLogprobs: Array<Array<[string, number]>> = lpContent.map(
+      (item) =>
+        (item.top_logprobs ?? []).map(
+          (lp): [string, number] => [lp.token ?? "", lp.logprob ?? 0]
+        )
+    );
+    return { text, tokens, positionLogprobs };
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Score extraction (logprob path, NO fallback)
 // ---------------------------------------------------------------------------
 
@@ -535,7 +639,7 @@ export interface TrackedScoreResult {
 }
 
 export async function scorePairCriterionTracked(
-  client: GoogleGenAI,
+  client: LLMClient,
   problem: string,
   traceA: string,
   traceB: string,
@@ -543,12 +647,10 @@ export async function scorePairCriterionTracked(
   groundTruthNote: string,
   options?: {
     maxPromptChars?: number;
-    callGeminiFn?: typeof callGemini;
   }
 ): Promise<TrackedScoreResult> {
   const trace = createTrace();
   const maxChars = options?.maxPromptChars;
-  const geminiCall = options?.callGeminiFn ?? callGemini;
   let truncated = false;
 
   let p = problem,
@@ -587,7 +689,7 @@ export async function scorePairCriterionTracked(
     tokens: string[] | null,
     positionLogprobs: Array<Array<[string, number]>> | null;
   try {
-    const resp = await geminiCall(client, prompt);
+    const resp = await client.callModel(prompt);
     text = resp.text;
     tokens = resp.tokens;
     positionLogprobs = resp.positionLogprobs;
@@ -655,14 +757,13 @@ export interface TrackedBatchResult {
 }
 
 export async function scoreAllTrialsTracked(
-  client: GoogleGenAI,
+  client: LLMClient,
   tasks: Record<string, Trial[]>,
   swingTasks: string[],
   criteria: Criterion[],
   groundTruthNote: string,
   nReps: number,
-  cache: Record<string, { scoreI: number; scoreJ: number }> = {},
-  options?: { callGeminiFn?: typeof callGemini }
+  cache: Record<string, { scoreI: number; scoreJ: number }> = {}
 ): Promise<TrackedBatchResult> {
   const cached = { ...cache };
   const traces: TrackedBatchResult["traces"] = [];
@@ -729,8 +830,7 @@ export async function scoreAllTrialsTracked(
         job.trialI.trace,
         job.trialJ.trace,
         job.crit,
-        groundTruthNote,
-        options
+        groundTruthNote
       );
       return {
         key: job.key,
