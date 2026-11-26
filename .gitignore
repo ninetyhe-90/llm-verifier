@@ -7,8 +7,13 @@ dist/
 !vitest.config.ts
 !*.test.ts
 
-# OpenClaw plugin artifacts
+# npm pack artifacts
 *.tgz
+
+# Verifier output: call records contain the full prompts (and therefore the
+# trajectories) that were sent to the judge model. Never commit them.
+records/
+.llm-verifier/
 
 # Environment
 .env

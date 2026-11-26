@@ -1,0 +1,67 @@
+{
+  "name": "llm-verifier",
+  "version": "0.5.0",
+  "type": "module",
+  "description": "Agent-agnostic LLM verifier: calibrated pairwise scoring from judge-model logprobs, round-robin trial selection, auditable call records. Ships as an MCP server, a CLI and an agent skill.",
+  "license": "MIT",
+  "author": "ninetyhe",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "agent",
+    "agent-skill",
+    "verifier",
+    "llm-as-a-judge",
+    "logprobs",
+    "scoring",
+    "codex",
+    "claude-code",
+    "cli"
+  ],
+  "bin": {
+    "llm-verifier": "./dist/cli.js"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./mcp": {
+      "types": "./dist/mcp.d.ts",
+      "default": "./dist/mcp.js"
+    }
+  },
+  "files": [
+    "dist",
+    "skill",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ninetyhe-90/llm-verifier.git"
+  },
+  "homepage": "https://github.com/ninetyhe-90/llm-verifier",
+  "bugs": {
+    "url": "https://github.com/ninetyhe-90/llm-verifier/issues"
+  },
+  "dependencies": {
+    "@google/genai": "^1.0.0",
+    "@modelcontextprotocol/sdk": "^1.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.5.0",
+    "vitest": "^2.0.0"
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "vitest run",
+    "prepublishOnly": "npm run build && npm test",
+    "mcp": "node dist/cli.js mcp"
+  }
+}
